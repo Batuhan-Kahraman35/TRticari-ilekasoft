@@ -98,7 +98,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $toplamVekaletUcreti = $db->fetchOne("SELECT ISNULL(SUM(t.takip_Vekalet_Ucreti), 0) as toplam $baseQuery AND t.Durum = 1", $params);
                 $toplamMasraf = $db->fetchOne("SELECT ISNULL(SUM(t.takip_Masraf), 0) as toplam $baseQuery AND t.Durum = 1", $params);
                 $toplamTahsilHarci = $db->fetchOne("SELECT ISNULL(SUM(t.takip_Tahsil_Harci), 0) as toplam $baseQuery AND t.Durum = 1", $params);
-                $toplamAlacak = $db->fetchOne("SELECT ISNULL(SUM(ISNULL(t.takip_ana_tutar,0) + ISNULL(t.takip_Isleyen_Faiz,0) + ISNULL(t.takip_Islemis_Faiz,0) + ISNULL(t.takip_Vekalet_Ucreti,0) + ISNULL(t.takip_Masraf,0) + ISNULL(t.takip_Tahsil_Harci,0)), 0) as toplam $baseQuery AND t.Durum = 1", $params);
+                // Kalan Alacak = Toplam Alacak - yapildi isaretli odemeler (form.php ile ayni); fazla odenen dosya 0 sayilir
+                $kalanAlacakSql = "SELECT ISNULL(SUM(CASE WHEN x.kalan > 0 THEN x.kalan ELSE 0 END), 0) as toplam, COUNT(*) as sayi
+                    FROM (SELECT (ISNULL(t.takip_ana_tutar,0) + ISNULL(t.takip_Isleyen_Faiz,0) + ISNULL(t.takip_Islemis_Faiz,0) + ISNULL(t.takip_Vekalet_Ucreti,0) + ISNULL(t.takip_Masraf,0) + ISNULL(t.takip_Tahsil_Harci,0))
+                                 - ISNULL((SELECT SUM(o.odeme_tutar) FROM Sozlesme_Odemeler o
+                                           WHERE o.odeme_yapildi = 1
+                                             AND o.odeme_sozlesme_id = (SELECT TOP 1 s2.sozlesme_id FROM Sozlesmeler s2 WHERE s2.sozlesme_cari_id = t.takip_cari_id ORDER BY s2.sozlesme_id DESC)), 0) AS kalan
+                          $baseQuery AND t.Durum = %d) x";
+                $toplamAlacak = $db->fetchOne(sprintf($kalanAlacakSql, 1), $params);
+                $pasifAlacak = $db->fetchOne(sprintf($kalanAlacakSql, 0), $params);
 
                 // Haciz masraf istatistikleri (sadece hacze gidilen dosyalar)
                 $hacizBaseQuery = $baseQuery . " AND t.takip_icraya_gidildi = 1";
@@ -117,6 +125,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     'toplam_masraf' => floatval($toplamMasraf['toplam'] ?? 0),
                     'toplam_tahsil_harci' => floatval($toplamTahsilHarci['toplam'] ?? 0),
                     'toplam_alacak' => floatval($toplamAlacak['toplam'] ?? 0),
+                    'pasif_alacak' => floatval($pasifAlacak['toplam'] ?? 0),
+                    'pasif_dosya' => intval($pasifAlacak['sayi'] ?? 0),
                     'haciz_dosya_sayisi' => intval($hacizDosyaSayisi['sayi'] ?? 0),
                     'toplam_haciz_masraf' => floatval($toplamHacizMasraf['toplam'] ?? 0),
                     'toplam_haciz_tahsilati' => floatval($toplamHacizTahsilati['toplam'] ?? 0)
@@ -484,8 +494,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             <div class="info-box text-bg-danger">
                                 <span class="info-box-icon"><i class="bi bi-cash-stack"></i></span>
                                 <div class="info-box-content">
-                                    <span class="info-box-text">Toplam Alacak</span>
+                                    <span class="info-box-text">Kalan Alacak</span>
                                     <span class="info-box-number" id="stat-toplam-alacak">0 ₺</span>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="col-6 col-sm-4 col-xl">
+                            <div class="info-box text-bg-secondary">
+                                <span class="info-box-icon"><i class="bi bi-archive"></i></span>
+                                <div class="info-box-content">
+                                    <span class="info-box-text">Pasif Dosya Alacağı</span>
+                                    <span class="info-box-number" id="stat-pasif-alacak">0 ₺</span>
+                                    <small id="stat-pasif-dosya">0 dosya</small>
                                 </div>
                             </div>
                         </div>
@@ -734,6 +754,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $('#stat-masraf').text(formatCurrency(res.data.toplam_masraf));
                     $('#stat-tahsil-harci').text(formatCurrency(res.data.toplam_tahsil_harci));
                     $('#stat-toplam-alacak').text(formatCurrency(res.data.toplam_alacak));
+                    $('#stat-pasif-alacak').text(formatCurrency(res.data.pasif_alacak));
+                    $('#stat-pasif-dosya').text(res.data.pasif_dosya + ' dosya');
                     $('#stat-haciz-dosya').text(res.data.haciz_dosya_sayisi);
                     $('#stat-haciz-masraf').text(formatCurrency(res.data.toplam_haciz_masraf));
                     $('#stat-haciz-tahsilati').text(formatCurrency(res.data.toplam_haciz_tahsilati));

@@ -688,6 +688,7 @@ $entegrasyonListe = $db->fetchAll("SELECT entegrasyon_id, entegrasyon_ad, entegr
                                 <option value="gmail">Gmail SMTP</option>
                                 <option value="whatsapp_evolution">WhatsApp Evolution API</option>
                                 <option value="ekomesaj_sms">EkoMesaj SMS</option>
+                                <option value="anthropic">Claude API (Anthropic)</option>
                             </select>
                         </div>
                         <div class="col-md-8">
