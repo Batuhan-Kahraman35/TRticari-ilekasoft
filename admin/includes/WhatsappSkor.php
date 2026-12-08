@@ -13,7 +13,7 @@
  * Ayarlar (WhatsappBotAyarlari):
  *   skor_grup_jid     : okunacak satış grubu
  *   skor_hedef_jid    : skorun gönderileceği adres (deneme: kişi, canlı: grup)
- *   skor_uyari_jid    : uyarıların gideceği adres
+ *   skor_uyari_jid    : destek API'sine ulaşılamazsa uyarıların gideceği adres
  *   skor_instance_kod : Evolution hattı
  *   skor_kesim_saati  : gün kesim saati (0-23)
  *   skor_model        : Claude model kodu
@@ -61,8 +61,15 @@ class WhatsappSkor
         return [$bas->getTimestamp(), min($bitis->getTimestamp(), time())];
     }
 
+    /** Aralık başlangıcından skor gününü verir (GG.AA.YYYY) */
+    public function gunEtiketi(int $bas): string
+    {
+        return date('d.m.Y', $bas + 86400);
+    }
+
     /**
      * Aralıktaki satışları toplar.
+     * Uyarılar destek talebine dönüşür: ['konu', 'metin', 'yapilacak'].
      *
      * @return array ['satislar' => [...], 'uyarilar' => [...], 'mesaj_sayisi' => int]
      */
@@ -74,23 +81,47 @@ class WhatsappSkor
         $adaylar = array_values(array_filter($mesajlar, fn($m) => preg_match('/\d{2,}/', $m['metin'])));
         $bulunan = $adaylar ? $this->satislariAyikla($adaylar) : [];
 
+        $gun = $this->gunEtiketi($bas);
         $satislar = $uyarilar = [];
         foreach ($bulunan as $b) {
             $m     = $adaylar[(int)$b['mesaj_no']] ?? null;
             $tutar = array_sum($b['tutarlar']);
             if ($m === null || $tutar <= 0 || !isset(self::PARA_BIRIMLERI[$b['para_birimi']])) {
-                $uyarilar[] = 'Geçersiz ayıklama atlandı: ' . $b['isletme'];
+                $uyarilar[] = [
+                    'konu'      => "Okunamayan satış: {$b['isletme']} ({$gun})",
+                    'metin'     => "Yapay zekâ bir mesajı satış olarak ayıkladı ancak tutar veya para birimi geçersiz çıktı; bu satış skora eklenmedi.\n\nİşletme: {$b['isletme']}"
+                                 . ($m ? "\nMesaj: " . date('d.m.Y H:i', $m['zaman']) . " - {$m['ad']}\n{$m['metin']}" : ''),
+                    'yapilacak' => "1. Gruptaki mesajı kontrol edin.\n2. Gerçek bir satışsa tutarı ve para birimini (TL / ₼ / €) gruba düzeltme olarak yazın.\n\nTalep skor günü kapandıktan sonraki ilk çalışmada otomatik olarak Çözüldü yapılır.",
+                ];
                 continue;
             }
 
             $ad = $this->bot->ayar('skor_kisi_' . $m['jid']);
             if ($ad === '') {
                 $ad = $m['ad'] !== '' ? $m['ad'] : $m['jid'];
-                $uyarilar[] = "Listede olmayan kişi satış yazdı: {$ad} ({$m['jid']}) - {$b['isletme']}";
+                $oneri = mb_strtoupper(str_replace(['i', 'ı'], ['İ', 'I'], preg_replace('/\s.*/u', '', str_replace("'", '', $ad))), 'UTF-8');
+                $uyarilar[] = [
+                    'konu'      => "Tanımsız kişi: {$m['jid']} ({$ad})",
+                    'metin'     => "Skor listesinde tanımlı olmayan biri satış yazdı. Satış skora WhatsApp adıyla ({$ad}) eklendi.\n\n"
+                                 . "Kimlik: {$m['jid']}\nMesaj: " . date('d.m.Y H:i', $m['zaman']) . " - {$b['isletme']} - "
+                                 . $this->para($tutar, $b['para_birimi']) . "\n{$m['metin']}",
+                    'yapilacak' => "1. Kişinin kim olduğunu belirleyin.\n"
+                                 . "2. Aşağıdaki SQL'de adı skorda görünecek şekilde (büyük harf) düzenleyip çalıştırın.\n\n"
+                                 . "-- Veritabanı: ornek_ticari_DB\n"
+                                 . "USE [ornek_ticari_DB];\n"
+                                 . "INSERT INTO dbo.WhatsappBotAyarlari (WhatsappBotAyarlari_Anahtar, WhatsappBotAyarlari_Deger, WhatsappBotAyarlari_Aciklama, OlusturanKullanici, OlusturmaTarihi, Durum)\n"
+                                 . "VALUES ('skor_kisi_{$m['jid']}', N'{$oneri}', N'Günlük skor: kişi adı', 1, GETDATE(), 1);\n\n"
+                                 . "Kişi tanımlandıktan sonraki ilk skor çalışmasında (17:00 / 22:00) talep otomatik olarak Çözüldü yapılır.",
+                ];
             }
             if (isset($duzenlenen[$m['id']])) {
-                $uyarilar[] = "Mesaj sonradan düzenlenmiş, yeni hâli okunamıyor: {$ad} - {$b['isletme']} - "
-                            . $this->para($tutar, $b['para_birimi']) . '. Tutarı gruptan kontrol edin.';
+                $uyarilar[] = [
+                    'konu'      => "Düzenlenmiş mesaj: {$ad} - {$b['isletme']} ({$gun})",
+                    'metin'     => "Satış mesajı sonradan düzenlenmiş. WhatsApp düzenlenen metni şifreli ilettiği için yeni hâli okunamıyor; skora ilk yazılan tutar eklendi.\n\n"
+                                 . "Kişi: {$ad}\nİlk yazılan: " . date('d.m.Y H:i', $m['zaman']) . " - {$b['isletme']} - "
+                                 . $this->para($tutar, $b['para_birimi']) . "\n{$m['metin']}",
+                    'yapilacak' => "1. Gruptaki mesajın son hâlindeki tutarı kontrol edin.\n2. Tutar farklıysa gruba skor düzeltmesi yazın.\n\nTalep skor günü kapandıktan sonraki ilk çalışmada otomatik olarak Çözüldü yapılır.",
+                ];
             }
 
             $satislar[] = [
