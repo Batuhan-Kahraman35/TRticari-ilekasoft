@@ -8,6 +8,8 @@
  *   onizleme (bool) — açıkken mesaj gönderilmez, talep açılmaz; skor yalnız çıktıya yazılır
  *
  * Aralıkta satış yoksa mesaj gönderilmez.
+ * Hat skor_sessizlik_dk (varsayılan 180) dakikadır gelen mesaj almıyorsa skor gönderilmez,
+ * "Skor üretilemedi" talebi açılır (tarih verilen geçmiş gün çalışmalarında kontrol edilmez).
  *
  * Uyarılar (listede olmayan kişi, düzenlenmiş mesaj, okunamayan satış, hata) destek
  * talebi olarak açılır. Konusu "[Skor] " ile başlayan açık talep varsa yenisi açılmaz.
@@ -46,6 +48,16 @@ function gorev_whatsapp_gunluk_skor(array $params, $db): array
         [$bas, $bitis] = $skor->aralik(trim((string)($params['tarih'] ?? '')));
         $gun = $skor->gunEtiketi($bas);
         $cikti .= '[ARALIK] ' . date('d.m.Y H:i', $bas) . ' - ' . date('d.m.Y H:i', $bitis) . "\n";
+
+        // Hat bağlı görünüp gelen mesajı almayı bırakabiliyor; eksik skor gönderilmez
+        if (trim((string)($params['tarih'] ?? '')) === '') {
+            $sessizDk = (int)$bot->ayar('skor_sessizlik_dk', '180');
+            $sonGelen = $skor->sonGelenMesajZamani();
+            if (time() - $sonGelen > $sessizDk * 60) {
+                throw new RuntimeException("{$hat} hattı {$sessizDk} dakikadır gelen mesaj almıyor (son gelen: "
+                    . ($sonGelen ? date('d.m.Y H:i', $sonGelen) : 'bulunamadı') . "). Skor eksik çıkacağı için gönderilmedi.");
+            }
+        }
 
         $sonuc = $skor->satislariTopla($bas, $bitis);
         $cikti .= "[MESAJ] {$sonuc['mesaj_sayisi']} mesaj, " . count($sonuc['satislar']) . " satis\n";
@@ -88,6 +100,7 @@ function gorev_whatsapp_gunluk_skor(array $params, $db): array
                 'yapilacak' => "1. Hata mesajına bakın:\n"
                              . "   - Claude / Anthropic hatası: Entegrasyonlar sayfasında anthropic kaydının API anahtarını ve hesap bakiyesini kontrol edin.\n"
                              . "   - Evolution / gönderim hatası: " . $hat . " hattının bağlı olduğunu kontrol edin.\n"
+                             . "   - Gelen mesaj almıyor hatası: Evolution'da " . $hat . " hattını yeniden başlatın (Restart), bekleyen mesajların düşmesini bekleyin.\n"
                              . "   - Ayar eksik hatası: WhatsappBotAyarlari tablosundaki skor_* ayarlarını kontrol edin.\n"
                              . "2. Sorun giderildikten sonra Cron Yönetimi'nden görevi elle çalıştırarak skoru gönderin.\n\n"
                              . "Sonraki başarılı çalışmada talep otomatik olarak Çözüldü yapılır.",

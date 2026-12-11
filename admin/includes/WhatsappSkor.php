@@ -16,6 +16,7 @@
  *   skor_uyari_jid    : destek API'sine ulaşılamazsa uyarıların gideceği adres
  *   skor_instance_kod : Evolution hattı
  *   skor_kesim_saati  : gün kesim saati (0-23)
+ *   skor_sessizlik_dk : hat bu süredir gelen mesaj almıyorsa skor gönderilmez (varsayılan 180)
  *   skor_model        : Claude model kodu
  *   skor_kisi_<jid>   : kişinin skorda görünecek adı (kişi başına bir satır)
  *
@@ -238,6 +239,26 @@ class WhatsappSkor
         usort($mesajlar, fn($a, $b) => $a['zaman'] <=> $b['zaman']);
 
         return [$mesajlar, $duzenlenen];
+    }
+
+    /**
+     * Hattın tüm sohbetlerde aldığı son mesajın zamanını verir; bulunamazsa 0.
+     * Hat bağlı görünüp gelen mesajı almayı bırakabiliyor; o zaman skor eksik çıkar.
+     */
+    public function sonGelenMesajZamani(): int
+    {
+        $e   = $this->entegrasyon('whatsapp_evolution');
+        $hat = $this->bot->ayar('skor_instance_kod');
+        if ($hat === '') throw new RuntimeException('skor_instance_kod ayarı eksik.');
+
+        $cevap = $this->istek(rtrim($e['url'], '/') . '/chat/findMessages/' . rawurlencode($hat),
+            ['apikey: ' . $e['key']], ['page' => 1, 'offset' => 100], 60);
+
+        $son = 0;
+        foreach ($cevap['messages']['records'] ?? [] as $k) {
+            if (empty($k['key']['fromMe'])) $son = max($son, (int)($k['messageTimestamp'] ?? 0));
+        }
+        return $son;
     }
 
     // ==========================================================
